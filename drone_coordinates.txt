@@ -1,0 +1,4 @@
+# latitude, longitude, height above home (m) - one waypoint per line
+17.448300, 78.376200, 100
+17.448300, 78.377200, 100
+17.446800, 78.377200, 100

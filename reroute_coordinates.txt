@@ -1,0 +1,3 @@
+# latitude, longitude, height above home (m)
+17.447000, 78.375300, 100
+17.447900, 78.375300, 100
