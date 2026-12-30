@@ -76,16 +76,21 @@ let note='',noteAt=0; function flash(t){note=t;noteAt=performance.now()}
 // ---------- mission path ----------
 const path=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0xffd23f,dashSize:6,gapSize:4}));
 path.frustumCulled=false;scene.add(path);
-const marks=new THREE.Group();scene.add(marks); let pathKey='';
-const ball=new THREE.SphereGeometry(1.4,12,10);
-const mDone=new THREE.MeshBasicMaterial({color:0x48e08a}),mNext=new THREE.MeshBasicMaterial({color:0xff8a2a}),mTodo=new THREE.MeshBasicMaterial({color:0xffd23f});
+// waypoints are small dots with a fixed size on screen, however close the camera is
+const DOT=4;                                    // waypoint dot size in pixels
+const dotImg=document.createElement('canvas');dotImg.width=dotImg.height=32;
+{const g=dotImg.getContext('2d');g.fillStyle='#fff';g.beginPath();g.arc(16,16,15,0,7);g.fill()}
+const marks=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({size:DOT,sizeAttenuation:false,vertexColors:true,map:new THREE.CanvasTexture(dotImg),alphaTest:.5}));
+marks.frustumCulled=false;scene.add(marks); let pathKey='';
+const cDone=new THREE.Color(0x48e08a),cNext=new THREE.Color(0xff8a2a),cTodo=new THREE.Color(0xffd23f);
 function mission(S){
-  const k=JSON.stringify(S.mission);
-  if(k!==pathKey){pathKey=k;marks.clear();
-    const pts=(S.mission||[]).map(([n,e,u])=>new V(e,u+.5,-n));
-    path.geometry.dispose();path.geometry=new THREE.BufferGeometry().setFromPoints(pts);path.computeLineDistances();
-    pts.forEach(q=>{const m=new THREE.Mesh(ball,mTodo);m.position.copy(q);marks.add(m)})}
-  marks.children.forEach((m,i)=>m.material=i<S.wp?mDone:i===S.wp?mNext:mTodo);
+  const k=JSON.stringify([S.mission,S.wp]);
+  if(k===pathKey)return; pathKey=k;
+  const pts=(S.mission||[]).map(([n,e,u])=>new V(e,u+.5,-n));
+  path.geometry.dispose();path.geometry=new THREE.BufferGeometry().setFromPoints(pts);path.computeLineDistances();
+  const col=[];pts.forEach((q,i)=>{const c=i<S.wp?cDone:i===S.wp?cNext:cTodo;col.push(c.r,c.g,c.b)});
+  marks.geometry.dispose();marks.geometry=new THREE.BufferGeometry().setFromPoints(pts);
+  marks.geometry.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
 }
 
 // ---------- weather and wind ----------

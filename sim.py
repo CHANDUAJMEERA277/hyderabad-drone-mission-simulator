@@ -559,7 +559,7 @@ class Link:
                 "home": [HOME_LAT, HOME_LON], "wind": list(v.wind), "wp": v.wp,
                 "mission": [[*to_ne(i["x"], i["y"]), i["z"]] for i in v.mission
                             if i["command"] == 16 and (i["x"] or i["y"])],
-                "flag": read_text("drone_data_flag.txt"), "script": script_status()}
+                "flag": (read_text("drone_data_flag.txt").split("\n") + [""])[0].strip(), "script": script_status()}
 
 
 class Web(SimpleHTTPRequestHandler):

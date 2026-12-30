@@ -1,0 +1,19 @@
+1
+17.447400
+78.376200
+100
+home_lat = 17.447400
+home_lon = 78.376200
+home_radius_m = 30       # drone must be this close to home_lat/lon to take off
+takeoff_alt = 100       # metres above home
+speed = 8                # m/s
+max_alt = 120            # waypoints higher than this are refused
+max_distance_m = 500     # waypoints farther from home than this are refused
+rotate_deg = 360
+rotate_rate = 30         # degrees per second
+rotate_direction = 1     # 1 = clockwise, -1 = anticlockwise
+after_rotate = RTL       # RTL or HOVER
+rtl_alt = 100
+turn_radius = 30     # metres; bigger = wider, gentler turns; 0 = sharp corners
+yaw_rate_max = 30    # deg/s; how fast the nose turns
+rotate_rate = 30     # deg/s; rotation speed for flag 3

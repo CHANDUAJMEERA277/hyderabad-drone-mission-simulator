@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Flag-file driven flight controller (ArduPilot copter).
 
-drone_data_flag.txt:
+drone_data_flag.txt (only the first line is read):
   0 = nothing
   1 = upload drone_coordinates.txt
   2 = take off and fly the waypoints (after 4: resume the same route)
@@ -10,9 +10,10 @@ drone_data_flag.txt:
   5 = upload reroute_coordinates.txt (while hovering)
   6 = fly the uploaded reroute / jamming waypoints
   7 = upload jamming_coordinates.txt (while hovering)
-Writing 1, 5 or 7 again (even the same number) reloads that file.
-Flight height comes ONLY from takeoff_alt in params.txt. Any height in a coordinates
-file is ignored. Return-to-home height is rtl_alt (default: takeoff_alt).
+Writing 1, 5 or 7 again reloads the file if its coordinates (or Drone_params) changed.
+Coordinate files: line 1 = number of waypoints, then "lat, long, alt, heading" per line.
+Drone_params: line 2 = home latitude, line 3 = longitude, line 4 = flight height.
+Alt and heading in the coordinate files are ignored. Other settings are in params.txt. Return-to-home height is rtl_alt (default: takeoff_alt).
 
   9 = ABORT (return home, or HOVER / LAND with abort_action in params.txt)
 
@@ -32,6 +33,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SPIN_RAMP = 3.0      # seconds to reach full rotation speed, and to stop
 
 
+COORD_FILES = {1: "drone_coordinates.txt", 5: "reroute_coordinates.txt", 7: "jamming_coordinates.txt"}
+
+
 class Abort(Exception):
     pass
 
@@ -44,19 +48,41 @@ def path(name):
     return os.path.join(HERE, name)
 
 
+def read_text(name):
+    with open(path(name), encoding="utf-8-sig") as f:       # -sig: Windows programs may add a BOM
+        return f.read()
+
+
+def load_data(flag):
+    """What a load command would read. Used to spot new data under the same flag."""
+    out = []
+    for name in (COORD_FILES[flag], params_file()):
+        try:
+            out.append(read_text(name))
+        except (OSError, UnicodeDecodeError):
+            out.append(None)
+    return out
+
+
 def read_flag():
+    """Only the FIRST line is the flag. Lines 2, 3, 4... are ignored."""
     try:
-        with open(path("drone_data_flag.txt")) as f:
-            v = f.read().strip()
-        return int(v) if v in ("0", "1", "2", "3", "4", "5", "6", "7", "9") else None   # None: empty or half written
-    except OSError:
+        lines = read_text("drone_data_flag.txt").splitlines()
+    except (OSError, UnicodeDecodeError):
         return None
+    v = lines[0].strip() if lines else ""
+    return int(v) if v in ("0", "1", "2", "3", "4", "5", "6", "7", "9") else None   # None: empty or half written
 
 
 def write_flag(value):
+    """Change the first line only and keep the other lines as they are."""
     try:
+        try:
+            rest = read_text("drone_data_flag.txt").splitlines()[1:]
+        except (OSError, UnicodeDecodeError):
+            rest = []
         with open(path("drone_data_flag.txt"), "w") as f:
-            f.write("%d\n" % value)
+            f.write("\n".join([str(value)] + rest) + "\n")
         return True
     except OSError as e:
         print("Could not write the flag file:", e)
@@ -70,14 +96,33 @@ def flag_stamp():
         return None
 
 
-def read_params():
+def read_settings():
+    """params.txt: the flying settings (speed, limits, return height...)."""
     p = {}
-    with open(path("params.txt")) as f:
-        for line in f:
-            line = line.split("#")[0].strip()
-            if line:
-                k, v = [x.strip() for x in line.split("=", 1)]
-                p[k] = v.upper() if k in ("after_rotate", "abort_action") else float(v)   # after_rotate is no longer used
+    for line in read_text("params.txt").splitlines():
+        line = line.split("#")[0].strip()
+        if line:
+            k, v = [x.strip() for x in line.split("=", 1)]
+            p[k] = v.upper() if k in ("after_rotate", "abort_action") else float(v)
+    return p
+
+
+def params_file():
+    return "Drone_params" if os.path.exists(path("Drone_params")) else "Drone_params.txt"
+
+
+def read_params():
+    """Settings plus Drone_params: line 2 = latitude, line 3 = longitude, line 4 = height."""
+    p = read_settings()
+    name = params_file()
+    lines = read_text(name).splitlines()
+    if len(lines) < 4:
+        raise ValueError("%s needs at least 4 lines (1, latitude, longitude, height)" % name)
+    for key, n in (("home_lat", 2), ("home_lon", 3), ("takeoff_alt", 4)):
+        try:
+            p[key] = float(lines[n - 1].strip().strip(","))
+        except ValueError:
+            raise ValueError("%s line %d is not a number: %r" % (name, n, lines[n - 1])) from None
     return p
 
 
@@ -89,23 +134,27 @@ def distance(lat1, lon1, lat2, lon2):
 def read_waypoints(p, name="drone_coordinates.txt"):
     height = p["takeoff_alt"]                       # one fixed height for the whole mission
     if not 0 < height <= p["max_alt"]:
-        raise ValueError("takeoff_alt is outside 0..max_alt")
+        raise ValueError("height in Drone_params (line 4) is outside 0..max_alt")
+    lines = [x.split("#")[0].strip() for x in read_text(name).splitlines()]
+    lines = [x for x in lines if x]
+    if not lines:
+        raise ValueError("%s is empty" % name)
+    try:
+        total = int(lines[0])
+    except ValueError:
+        raise ValueError("%s line 1 must be the number of waypoints" % name) from None
+    if total < 1 or len(lines) - 1 < total:
+        raise ValueError("%s says %d waypoints but has %d" % (name, total, len(lines) - 1))
     points = []
-    with open(path(name)) as f:
-        for n, line in enumerate(f, 1):
-            line = line.split("#")[0].strip()
-            if not line:
-                continue
-            values = [x.strip() for x in line.split(",") if x.strip()]
-            if len(values) < 2:
-                raise ValueError("%s line %d: need latitude, longitude" % (name, n))
-            lat, lon = float(values[0]), float(values[1])
-            d = distance(p["home_lat"], p["home_lon"], lat, lon)
-            if d > p["max_distance_m"]:
-                raise ValueError("line %d: %.0f m from home is beyond max_distance_m" % (n, d))
-            points.append((lat, lon, height))
-    if not points:
-        raise ValueError("no waypoints in file")
+    for n, line in enumerate(lines[1:total + 1], 2):
+        values = line.replace(",", " ").split()             # lat, long, alt, heading
+        if len(values) < 2:
+            raise ValueError("%s line %d: need latitude, longitude" % (name, n))
+        lat, lon = float(values[0]), float(values[1])       # alt and heading are ignored
+        d = distance(p["home_lat"], p["home_lon"], lat, lon)
+        if d > p["max_distance_m"]:
+            raise ValueError("%s line %d: %.0f m from home is beyond max_distance_m" % (name, n, d))
+        points.append((lat, lon, height))
     return round_corners(points, p.get("turn_radius", 30))
 
 
@@ -237,7 +286,7 @@ class Drone:
             print("ABORT: disarmed on the ground")
             return
         try:
-            action = read_params().get("abort_action", "RTL")
+            action = read_settings().get("abort_action", "RTL")
         except (ValueError, OSError):
             action = "RTL"          # a bad params.txt must not block an abort
         if action == "HOVER":
@@ -254,7 +303,7 @@ class Drone:
         """Slow down gradually (S-curve), then hold. No BRAKE mode, so no jerk."""
         self.check_pilot()
         try:
-            decel = read_params().get("stop_decel", 2.0)
+            decel = read_settings().get("stop_decel", 2.0)
         except (ValueError, OSError):
             decel = 2.0
         decel = min(max(decel, 0.5), 4.0)
@@ -428,6 +477,7 @@ def main():
 
     reset_flag("script started")
     last_stamp = flag_stamp()
+    tried = {}
     try:
         drone.set_return_height(read_params())
     except (Abort, Interrupt, ValueError, KeyError, OSError) as e:
@@ -469,7 +519,7 @@ def main():
 
             stamp = flag_stamp()
             flag = read_flag()
-            saved_again = flag in (1, 5, 7) and stamp != last_stamp
+            saved_again = flag in (1, 5, 7) and stamp != last_stamp and load_data(flag) != tried.get(flag)
             if flag is not None and (flag != last or saved_again):
                 last = drone.handled = flag
                 last_stamp = stamp
@@ -494,8 +544,8 @@ def main():
                     else:
                         print("Ignored: not flying")
                 elif flag in (1, 5, 7):
-                    name = {1: "drone_coordinates.txt", 5: "reroute_coordinates.txt",
-                            7: "jamming_coordinates.txt"}[flag]
+                    name = COORD_FILES[flag]
+                    tried[flag] = load_data(flag)
                     on_ground = state in ("IDLE", "LOADED")
                     if on_ground and flag != 1:
                         print("Ignored: on the ground send 1 first")
